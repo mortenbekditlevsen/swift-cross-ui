@@ -19,7 +19,7 @@ import ObservationPolyfillCore
 @MainActor
 protocol ModelObserver: AnyObject, Sendable {
     /// Used by the ``ModelObserver`` protocol to prevent duplicate view updates.
-    var currentViewModelObservationID: UUID? { get set }
+    var currentViewModelObservationID: UInt64? { get set }
 
     /// This method is called at most once after a call to `observe()` if an object conforming to
     /// `Observable` used in the `computation` closure of the last call to ``observe(with:_:)``
@@ -31,6 +31,10 @@ protocol ModelObserver: AnyObject, Sendable {
     /// - Parameter backend: The backend passed to the last call to ``observe(with:_:)``.
     func viewModelDidChange<Backend: BaseAppBackend>(backend: Backend)
 }
+
+/// The last ID ``ModelObserver/observe(with:_:)`` handed out. Views are updated on the main
+/// thread.
+nonisolated(unsafe) private var nextViewModelObservationID: UInt64 = 0
 
 extension ModelObserver {
     /// Performs a computation and tracks accesses to properties of objects conforming to
@@ -52,7 +56,10 @@ extension ModelObserver {
         with backend: Backend,
         _ computation: () -> Result
     ) -> Result {
-        let observationTrackingID = UUID()
+        // A counter rather than a `UUID`: this runs for every view on every update, and a random
+        // UUID reads /dev/urandom on Linux and Android.
+        nextViewModelObservationID &+= 1
+        let observationTrackingID = nextViewModelObservationID
         self.currentViewModelObservationID = observationTrackingID
         return ObservationPolyfillCore.withObservationTracking {
             computation()

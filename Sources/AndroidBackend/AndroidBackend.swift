@@ -129,6 +129,7 @@ public final class AndroidBackend: BaseAppBackend {
     /// The positions set on each container's children, by index.
     var childPositions = WidgetTable<[Int: SIMD2<Int>]>()
     var widgetSizes = WidgetTable<SIMD2<Int>>()
+    var buttonStates = WidgetTable<ButtonState>()
     /// The display's density, the same for every widget.
     lazy var density: Float = Self.activity.getResources().getDisplayMetrics().density
 
