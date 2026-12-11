@@ -545,6 +545,9 @@ public final class AndroidBackend: BaseAppBackend {
                     text, proposedWidth: proposedWidth, proposedHeight: proposedHeight, environment: environment
                 )
                 Self.textMeasurementComparisons.compared += 1
+                if Self.textMeasurementComparisons.compared % 500 == 0 {
+                    log("verified \(Self.textMeasurementComparisons.compared) cached text sizes, \(Self.textMeasurementComparisons.differed) differed")
+                }
                 if reference != size {
                     Self.textMeasurementComparisons.differed += 1
                     log("warning: cached text size differs: \(size) rather than \(reference) for \"\(text)\" proposed \(String(describing: proposedWidth))×\(String(describing: proposedHeight))")
