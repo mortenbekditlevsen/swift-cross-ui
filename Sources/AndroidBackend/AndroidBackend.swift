@@ -124,6 +124,7 @@ public final class AndroidBackend: BaseAppBackend {
     // (AndroidBackend+LayoutCaches.swift). Layout updates every text view and moves every view
     // on each update, which otherwise takes most of the main thread's time.
     var textStyles: [TextStyleKey: TextStyle] = [:]
+    var resolvedTextStyles: [SwiftCrossUI.Font.TextStyle: SwiftCrossUI.Font.TextStyle.Resolved] = [:]
     var textViewStates = WidgetTable<TextViewState>()
     var textSizes: [TextSizeKey: SIMD2<Int>] = [:]
     /// The positions set on each container's children, by index.

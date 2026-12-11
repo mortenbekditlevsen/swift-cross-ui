@@ -1,6 +1,6 @@
 import Foundation // for sin and cos
 
-public enum StrokeCap: Sendable {
+public enum StrokeCap: Sendable, Equatable {
     /// The stroke ends square exactly at the last point.
     case butt
     /// The stroke ends with a semicircle.
@@ -9,7 +9,7 @@ public enum StrokeCap: Sendable {
     case square
 }
 
-public enum StrokeJoin: Sendable {
+public enum StrokeJoin: Sendable, Equatable {
     /// Corners are sharp, unless they are longer than `limit` times half the stroke width,
     /// in which case they are beveled.
     case miter(limit: Double)
@@ -19,7 +19,7 @@ public enum StrokeJoin: Sendable {
     case bevel
 }
 
-public struct StrokeStyle: Sendable {
+public struct StrokeStyle: Sendable, Equatable {
     public var width: Double
     public var cap: StrokeCap
     public var join: StrokeJoin

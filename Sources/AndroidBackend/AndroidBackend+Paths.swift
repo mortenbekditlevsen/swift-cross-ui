@@ -8,6 +8,8 @@ extension AndroidBackend: BackendFeatures.Paths {
         var path: AndroidGraphics.Path
         var fillPaint: AndroidKit.Paint
         var strokePaint: AndroidKit.Paint
+        /// What's been applied, so that commits that change nothing make no JNI calls.
+        let applied = AppliedPathState()
 
         init(env: JNIEnvironment?) {
             path = AndroidGraphics.Path(environment: env)
@@ -20,6 +22,16 @@ extension AndroidBackend: BackendFeatures.Paths {
             strokePaint = AndroidKit.Paint(environment: env)
             strokePaint.setStyle(styleClass.STROKE)
         }
+    }
+
+    /// What a ``Path`` was last set to, and whether its view needs it again.
+    final class AppliedPathState {
+        var strokeStyle: StrokeStyle?
+        var density: Double?
+        var fillRule: FillRule?
+        var colors: (stroke: SwiftCrossUI.Color.Resolved, fill: SwiftCrossUI.Color.Resolved)?
+        weak var container: AndroidKit.View?
+        var needsRender = true
     }
 
     public func createPathWidget() -> Widget {
@@ -40,18 +52,22 @@ extension AndroidBackend: BackendFeatures.Paths {
     ) {
         apply(strokeStyle: source.strokeStyle, density: environment.windowScaleFactor, to: path)
 
-        let fillTypeClass = try! JavaClass<AndroidGraphics.Path.FillType>()
-
-        switch source.fillRule {
-            case .evenOdd:
-                path.path.setFillType(fillTypeClass.EVEN_ODD)
-            case .winding:
-                path.path.setFillType(fillTypeClass.WINDING)
+        if path.applied.fillRule != source.fillRule {
+            let fillTypeClass = try! JavaClass<AndroidGraphics.Path.FillType>()
+            switch source.fillRule {
+                case .evenOdd:
+                    path.path.setFillType(fillTypeClass.EVEN_ODD)
+                case .winding:
+                    path.path.setFillType(fillTypeClass.WINDING)
+            }
+            path.applied.fillRule = source.fillRule
+            path.applied.needsRender = true
         }
 
         if pointsChanged {
             path.path.reset()
             apply(actions: source.actions, environment: environment, to: path.path)
+            path.applied.needsRender = true
         }
     }
 
@@ -63,15 +79,21 @@ extension AndroidBackend: BackendFeatures.Paths {
         overrideStrokeStyle: StrokeStyle?
     ) {
         if let overrideStrokeStyle {
-            apply(
-                strokeStyle: overrideStrokeStyle,
-                density: Double(container.getResources().getDisplayMetrics().density),
-                to: path
-            )
+            apply(strokeStyle: overrideStrokeStyle, density: Double(density), to: path)
         }
 
-        path.strokePaint.setColor(strokeColor.asColorInt())
-        path.fillPaint.setColor(fillColor.asColorInt())
+        // Each commit renders every shape again; setting the path redraws the view.
+        let applied = path.applied
+        let colorsChanged = applied.colors.map { $0.stroke != strokeColor || $0.fill != fillColor } ?? true
+        guard applied.needsRender || colorsChanged || applied.container !== container else { return }
+
+        if colorsChanged {
+            path.strokePaint.setColor(strokeColor.asColorInt())
+            path.fillPaint.setColor(fillColor.asColorInt())
+            applied.colors = (strokeColor, fillColor)
+        }
+        applied.container = container
+        applied.needsRender = false
 
         container.as(PathView.self)!.set(
             path: path.path,
@@ -85,6 +107,11 @@ extension AndroidBackend: BackendFeatures.Paths {
         density: Double,
         to path: Path
     ) {
+        guard path.applied.strokeStyle != strokeStyle || path.applied.density != density else { return }
+        path.applied.strokeStyle = strokeStyle
+        path.applied.density = density
+        path.applied.needsRender = true
+
         path.strokePaint.setStrokeWidth(Float(strokeStyle.width * density))
 
         let capClass = try! JavaClass<AndroidKit.Paint.Cap>()

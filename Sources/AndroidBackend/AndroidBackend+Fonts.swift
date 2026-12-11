@@ -98,7 +98,21 @@ extension AndroidBackend {
         )
     }
 
+    /// The sizes of the text styles, resolved once each: `EnvironmentValues.resolvedFont` asks for
+    /// every text on every update, and each answer takes JNI calls. They change with the system's
+    /// font size, which recreates the activity.
     public func resolveTextStyle(
+        _ textStyle: SwiftCrossUI.Font.TextStyle
+    ) -> SwiftCrossUI.Font.TextStyle.Resolved {
+        if let resolved = resolvedTextStyles[textStyle] {
+            return resolved
+        }
+        let resolved = makeResolvedTextStyle(textStyle)
+        resolvedTextStyles[textStyle] = resolved
+        return resolved
+    }
+
+    private func makeResolvedTextStyle(
         _ textStyle: SwiftCrossUI.Font.TextStyle
     ) -> SwiftCrossUI.Font.TextStyle.Resolved {
         // Android seems to only have four distinct built-in font sizes. These ratios were chosen
