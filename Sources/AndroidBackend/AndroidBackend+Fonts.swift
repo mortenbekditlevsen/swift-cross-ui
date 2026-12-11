@@ -27,7 +27,22 @@ extension AndroidBackend {
         }
     }
 
+    /// The style of text in `environment`, resolved once per font, alignment and color: resolving
+    /// it looks up Java classes and creates a typeface.
     func getTextStyle(from environment: EnvironmentValues) -> TextStyle {
+        getTextStyle(for: textStyleKey(for: environment), in: environment)
+    }
+
+    func getTextStyle(for key: TextStyleKey, in environment: EnvironmentValues) -> TextStyle {
+        if let style = textStyles[key] {
+            return style
+        }
+        let style = makeTextStyle(from: environment)
+        textStyles[key] = style
+        return style
+    }
+
+    private func makeTextStyle(from environment: EnvironmentValues) -> TextStyle {
         let resolvedFont = environment.resolvedFont
 
         let typefaceClass = try! JavaClass<AndroidKit.Typeface>()

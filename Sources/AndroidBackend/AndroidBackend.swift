@@ -120,6 +120,18 @@ public final class AndroidBackend: BaseAppBackend {
     static let maxLocaleCacheSize = 25
     var localeCache = Deque<(Foundation.Locale, AndroidKit.Locale)>()
 
+    // What's been set on widgets, so that updates that change nothing make no JNI calls
+    // (AndroidBackend+LayoutCaches.swift). Layout updates every text view and moves every view
+    // on each update, which otherwise takes most of the main thread's time.
+    var textStyles: [TextStyleKey: TextStyle] = [:]
+    var textViewStates = WidgetTable<TextViewState>()
+    var textSizes: [TextSizeKey: SIMD2<Int>] = [:]
+    /// The positions set on each container's children, by index.
+    var childPositions = WidgetTable<[Int: SIMD2<Int>]>()
+    var widgetSizes = WidgetTable<SIMD2<Int>>()
+    /// The display's density, the same for every widget.
+    lazy var density: Float = Self.activity.getResources().getDisplayMetrics().density
+
     public init() {
         helpers = AndroidBackendHelpers(environment: Self.env)
 
@@ -384,11 +396,15 @@ public final class AndroidBackend: BaseAppBackend {
     }
 
     public func removeAllChildren(of container: Widget) {
+        childPositions[container] = nil
         let container = container.as(CustomContainer.self)!
         container.removeAllViews()
     }
 
     public func insert(_ child: Widget, into container: Widget, at index: Int) {
+        // The children's indices move, and the child gets the container's layout params.
+        childPositions[container] = nil
+        widgetSizes[child] = nil
         let container = container.as(CustomContainer.self)!
         container.addView(child, Int32(index))
     }
@@ -398,7 +414,10 @@ public final class AndroidBackend: BaseAppBackend {
         in container: Widget,
         to position: SIMD2<Int>
     ) {
-        let density = container.getResources().getDisplayMetrics().density
+        var positions = childPositions[container] ?? [:]
+        guard positions[index] != position else { return }
+        positions[index] = position
+        childPositions[container] = positions
 
         let container = container.as(CustomContainer.self)!
         let child = container.getChildAt(Int32(index))!
@@ -411,11 +430,13 @@ public final class AndroidBackend: BaseAppBackend {
     }
 
     public func remove(childAt index: Int, from container: Widget) {
+        childPositions[container] = nil
         let container = container.as(CustomContainer.self)!
         container.removeViewAt(Int32(index))
     }
 
     public func swap(childAt firstIndex: Int, withChildAt secondIndex: Int, in container: Widget) {
+        childPositions[container] = nil
         let container = container.as(CustomContainer.self)!
         let largerIndex = Int32(max(firstIndex, secondIndex))
         let smallerIndex = Int32(min(firstIndex, secondIndex))
@@ -443,11 +464,13 @@ public final class AndroidBackend: BaseAppBackend {
     }
 
     public func setSize(of widget: Widget, to size: SIMD2<Int>) {
+        guard widgetSizes[widget] != size else { return }
+        // Remembered only once set: before the widget is in a container, it has no layout params.
         guard let layoutParams = widget.getLayoutParams() else { return }
-        let density = widget.getResources().getDisplayMetrics().density
         layoutParams.width = Int32(Float(size.x) * density)
         layoutParams.height = Int32(Float(size.y) * density)
         widget.setLayoutParams(layoutParams)
+        widgetSizes[widget] = size
     }
 
     public func createSimpleButton() -> Widget {
@@ -485,10 +508,20 @@ public final class AndroidBackend: BaseAppBackend {
         content: String,
         environment: EnvironmentValues
     ) {
-        let textView = textView.as(AndroidKit.TextView.self)!
-        let content = JavaString(content, environment: Self.env)
-        textView.setText(content.as(CharSequence.self))
-        getTextStyle(from: environment).apply(to: textView)
+        // Layout calls this for every text on every update; setting the same text again makes
+        // Android lay it out again.
+        let styleKey = textStyleKey(for: environment)
+        let previous = textViewStates[textView]
+        guard previous?.content != content || previous?.style != styleKey else { return }
+
+        let view = textView.as(AndroidKit.TextView.self)!
+        if previous?.content != content {
+            view.setText(JavaString(content, environment: Self.env).as(CharSequence.self))
+        }
+        if previous?.style != styleKey {
+            getTextStyle(for: styleKey, in: environment).apply(to: view)
+        }
+        textViewStates[textView] = TextViewState(content: content, style: styleKey)
     }
 
     public func size(
@@ -498,9 +531,68 @@ public final class AndroidBackend: BaseAppBackend {
         proposedHeight: Int?,
         environment: EnvironmentValues
     ) -> SIMD2<Int> {
-        let widget = createTextView()
-        updateTextView(widget, content: text, environment: environment)
+        let styleKey = textStyleKey(for: environment)
+        let key = TextSizeKey(
+            text: text,
+            style: styleKey,
+            proposedWidth: proposedWidth,
+            proposedHeight: proposedHeight,
+            scale: environment.windowScaleFactor
+        )
+        let verifies = Self.verifiesTextMeasurements
+        if !verifies, let size = textSizes[key] {
+            return size
+        }
 
+        // `Text` updates its text view before measuring it, so the text view itself can be
+        // measured, rather than a new one configured the same way. Others (`TextEditor`) pass
+        // a widget that isn't one of the text views `updateTextView` configured.
+        let size: SIMD2<Int>
+        if let state = textViewStates[widget], state.content == text, state.style == styleKey {
+            size = measure(widget, proposedWidth: proposedWidth, proposedHeight: proposedHeight, environment: environment)
+            if verifies {
+                let reference = measureOnNewTextView(
+                    text, proposedWidth: proposedWidth, proposedHeight: proposedHeight, environment: environment
+                )
+                Self.textMeasurementComparisons.compared += 1
+                if reference != size {
+                    Self.textMeasurementComparisons.differed += 1
+                    log("warning: text measurement differs: \(size) rather than \(reference) for \"\(text)\" proposed \(String(describing: proposedWidth))×\(String(describing: proposedHeight))")
+                }
+            }
+        } else {
+            size = measureOnNewTextView(
+                text, proposedWidth: proposedWidth, proposedHeight: proposedHeight, environment: environment
+            )
+        }
+
+        if textSizes.count >= Self.maxTextSizeCacheSize {
+            textSizes.removeAll()
+        }
+        textSizes[key] = size
+        return size
+    }
+
+    /// The size of `text` on a new text view: when there's no configured one to measure.
+    private func measureOnNewTextView(
+        _ text: String,
+        proposedWidth: Int?,
+        proposedHeight: Int?,
+        environment: EnvironmentValues
+    ) -> SIMD2<Int> {
+        let widget = createTextView()
+        let view = widget.as(AndroidKit.TextView.self)!
+        view.setText(JavaString(text, environment: Self.env).as(CharSequence.self))
+        getTextStyle(from: environment).apply(to: view)
+        return measure(widget, proposedWidth: proposedWidth, proposedHeight: proposedHeight, environment: environment)
+    }
+
+    private func measure(
+        _ widget: Widget,
+        proposedWidth: Int?,
+        proposedHeight: Int?,
+        environment: EnvironmentValues
+    ) -> SIMD2<Int> {
         // 0x80000000 = View.MeasureSpec.AT_MOST
         // 0x3FFFFFFF = View.MeasureSpec.makeMeasureSpec(Int32.max, View.MeasureSpec.UNSPECIFIED)
         let widthSpec =
