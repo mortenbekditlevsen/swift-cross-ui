@@ -539,33 +539,25 @@ public final class AndroidBackend: BaseAppBackend {
             proposedHeight: proposedHeight,
             scale: environment.windowScaleFactor
         )
-        let verifies = Self.verifiesTextMeasurements
-        if !verifies, let size = textSizes[key] {
-            return size
-        }
-
-        // `Text` updates its text view before measuring it, so the text view itself can be
-        // measured, rather than a new one configured the same way. Others (`TextEditor`) pass
-        // a widget that isn't one of the text views `updateTextView` configured.
-        let size: SIMD2<Int>
-        if let state = textViewStates[widget], state.content == text, state.style == styleKey {
-            size = measure(widget, proposedWidth: proposedWidth, proposedHeight: proposedHeight, environment: environment)
-            if verifies {
+        if let size = textSizes[key] {
+            if Self.verifiesTextMeasurements {
                 let reference = measureOnNewTextView(
                     text, proposedWidth: proposedWidth, proposedHeight: proposedHeight, environment: environment
                 )
                 Self.textMeasurementComparisons.compared += 1
                 if reference != size {
                     Self.textMeasurementComparisons.differed += 1
-                    log("warning: text measurement differs: \(size) rather than \(reference) for \"\(text)\" proposed \(String(describing: proposedWidth))×\(String(describing: proposedHeight))")
+                    log("warning: cached text size differs: \(size) rather than \(reference) for \"\(text)\" proposed \(String(describing: proposedWidth))×\(String(describing: proposedHeight))")
                 }
             }
-        } else {
-            size = measureOnNewTextView(
-                text, proposedWidth: proposedWidth, proposedHeight: proposedHeight, environment: environment
-            )
+            return size
         }
 
+        // Not measured on `widget`, which `Text` has just configured the same way: its layout
+        // params' fixed width (setSize) makes it report the width of the text it had before.
+        let size = measureOnNewTextView(
+            text, proposedWidth: proposedWidth, proposedHeight: proposedHeight, environment: environment
+        )
         if textSizes.count >= Self.maxTextSizeCacheSize {
             textSizes.removeAll()
         }
@@ -573,7 +565,7 @@ public final class AndroidBackend: BaseAppBackend {
         return size
     }
 
-    /// The size of `text` on a new text view: when there's no configured one to measure.
+    /// The size of `text` on a new text view.
     private func measureOnNewTextView(
         _ text: String,
         proposedWidth: Int?,

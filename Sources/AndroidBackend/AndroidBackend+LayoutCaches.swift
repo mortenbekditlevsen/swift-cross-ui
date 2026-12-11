@@ -60,9 +60,8 @@ extension AndroidBackend {
         var scale: Double
     }
 
-    /// Measures text on a new `TextView`, as before, alongside the configured one, and logs any
-    /// difference: for checking that measuring the configured text view gives the same sizes.
-    /// Measurements aren't cached while it's on.
+    /// Measures text again even when its size is cached, and logs any difference: for checking
+    /// that ``TextSizeKey`` holds everything that decides the size.
     nonisolated(unsafe) public static var verifiesTextMeasurements = false
 
     /// How many measurements ``verifiesTextMeasurements`` has compared, and how many differed.
